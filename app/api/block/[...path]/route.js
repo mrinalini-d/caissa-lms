@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '@/lib/supabase'
 import { getQuizCooldown } from '@/lib/quizCooldown'
 import { corsJson, verifyBlockRequest, requireBlockAdmin, CORS_HEADERS } from '@/lib/blockAuth'
+import { saveProfile, getProfiles } from '@/lib/profiles'
 
 const BUCKET = 'videos'
 
@@ -383,7 +384,13 @@ async function adminGetActivity(params) {
     if (!u.lastActivityAt || a.created_at > u.lastActivityAt) u.lastActivityAt = a.created_at
   }
 
-  const users = Object.values(byUser).map(u => ({ ...u, avgScorePct: u.attempts.length ? Math.round(u.attempts.reduce((s, a) => s + a.scorePct, 0) / u.attempts.length) : 0 }))
+  const profiles = await getProfiles(Object.keys(byUser))
+  const users = Object.values(byUser).map(u => ({
+    ...u,
+    username: profiles[u.email]?.username || '',
+    ...(profiles[u.email]?.displayName ? { name: profiles[u.email].displayName } : {}),
+    avgScorePct: u.attempts.length ? Math.round(u.attempts.reduce((s, a) => s + a.scorePct, 0) / u.attempts.length) : 0,
+  }))
     .sort((a, b) => (b.lastActivityAt || '').localeCompare(a.lastActivityAt || ''))
 
   return corsJson({ users })
@@ -420,7 +427,10 @@ export async function GET(request, { params }) {
 
   const auth = verifyBlockRequest(request, email)
   if (auth.error) return auth.error
-  if (path[0] === 'curriculum') return getCurriculum(email)
+  if (path[0] === 'curriculum') {
+    await saveProfile(email, sp.get('username'), sp.get('name'))
+    return getCurriculum(email)
+  }
   if (path[0] === 'module') return getModule(email, path[1])
   if (path[0] === 'quiz') return getQuiz(email, path[1])
   return corsJson({ error: 'Not found' }, { status: 404 })
@@ -444,6 +454,7 @@ export async function POST(request, { params }) {
 
   const auth = verifyBlockRequest(request, email)
   if (auth.error) return auth.error
+  await saveProfile(email, body.username, body.name)
   if (path[0] === 'video-complete') return postVideoComplete(email, body)
   if (path[0] === 'quiz-submit') return postQuizSubmit(email, body)
   return corsJson({ error: 'Not found' }, { status: 404 })

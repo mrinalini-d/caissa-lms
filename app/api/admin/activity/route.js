@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { getAdminEmail } from '@/lib/session'
+import { getProfiles } from '@/lib/profiles'
 
 export async function GET(request) {
   if (!(await getAdminEmail())) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
@@ -96,8 +97,11 @@ export async function GET(request) {
     if (!u.lastActivityAt || a.created_at > u.lastActivityAt) u.lastActivityAt = a.created_at
   }
 
+  const profiles = await getProfiles(Object.keys(byUser))
   const users = Object.values(byUser).map(u => ({
     ...u,
+    username: profiles[u.email]?.username || '',
+    ...(profiles[u.email]?.displayName ? { name: profiles[u.email].displayName } : {}),
     avgScorePct: u.attempts.length
       ? Math.round(u.attempts.reduce((s, a) => s + a.scorePct, 0) / u.attempts.length)
       : 0,

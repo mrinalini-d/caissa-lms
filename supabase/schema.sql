@@ -70,6 +70,14 @@ create table if not exists quiz_attempts (
   created_at timestamptz not null default now()
 );
 
+-- NocoBase username per trainee email (filled in by the training block)
+create table if not exists user_profiles (
+  email text primary key,
+  username text,
+  display_name text,
+  updated_at timestamptz not null default now()
+);
+
 -- Login OTP codes. In-memory storage doesn't survive across separate
 -- serverless function instances on Vercel, so this must be persisted.
 create table if not exists login_codes (
@@ -93,3 +101,4 @@ alter table options enable row level security;
 alter table user_progress enable row level security;
 alter table quiz_attempts enable row level security;
 alter table login_codes enable row level security;
+alter table user_profiles enable row level security;
