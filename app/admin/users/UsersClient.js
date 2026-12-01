@@ -140,11 +140,10 @@ export default function UsersClient({ user }) {
                         background: `linear-gradient(135deg, ${t.gold}, ${t.goldDark})`,
                         display: 'grid', placeItems: 'center', color: '#fff', fontWeight: 700, fontSize: 14,
                       }}>
-                        {u.name?.charAt(0).toUpperCase()}
+                        {(u.username || u.name)?.charAt(0).toUpperCase()}
                       </div>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 1 }}>{u.name}</div>
-                        {u.username && <div style={{ fontSize: 12, color: t.textMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>@{u.username}</div>}
+                        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 1 }}>{u.username || u.name}</div>
                         <div style={{ fontSize: 12, color: t.textMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.email}</div>
                       </div>
                     </div>

@@ -1527,7 +1527,7 @@ function renderAdminActivity(container) {
         <tbody>
           ${rows.map((u) => `
             <tr>
-              <td><div class="ct-person"><div class="ct-avatar">${esc(initials(u.name))}</div><div style="min-width:0;"><div style="font-weight:600;">${esc(u.name)}</div>${u.username ? `<div style="font-size:12.5px;color:var(--muted);">@${esc(u.username)}</div>` : ''}<div style="font-size:12.5px;color:var(--muted);">${esc(u.email)}</div></div></div></td>
+              <td><div class="ct-person"><div class="ct-avatar">${esc(initials(u.username || u.name))}</div><div style="min-width:0;"><div style="font-weight:600;">${esc(u.username || u.name)}</div><div style="font-size:12.5px;color:var(--muted);">${esc(u.email)}</div></div></div></td>
               <td class="num">${esc(u.videosWatched)}</td>
               <td class="num">${esc(u.modulesCompleted)}</td>
               <td class="num"><span class="ct-chip ${u.avgScorePct >= 90 ? 'ct-chip-success' : u.avgScorePct >= 60 ? 'ct-chip-warning' : 'ct-chip-neutral'}">${esc(u.avgScorePct)}%</span></td>
