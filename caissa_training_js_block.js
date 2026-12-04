@@ -592,8 +592,10 @@ async function checkFullAccess() {
   }
 }
 
+// Every video is open to everyone; only each module's quiz is gated (it
+// unlocks after that module's video has been watched in full).
 function applyFullAccess(cur) {
-  if (!state.fullAccess || !cur?.chapters) return;
+  if (!cur?.chapters) return;
   for (const ch of cur.chapters) for (const m of ch.modules || []) m.unlocked = true;
 }
 
@@ -677,7 +679,7 @@ function render() {
   const firstName = (state.currentUser?.name || '').split(' ')[0];
   const subtitle = state.view === 'admin'
     ? 'Manage chapters, modules and quizzes, and review coach activity.'
-    : `${firstName ? `Welcome back, ${esc(firstName)}. ` : ''}${state.fullAccess ? 'All modules are unlocked for you — watch in any order.' : 'Watch each module, then pass its quiz to unlock the next one.'}`;
+    : `${firstName ? `Welcome back, ${esc(firstName)}. ` : ''}Watch the videos in any order. Each quiz unlocks once you've watched its full video.`;
   header.innerHTML = `
     <div>
       <div class="ct-eyebrow">CircleChess Academy</div>
@@ -898,7 +900,16 @@ function renderModule(container) {
   setupVideo(grid, m);
 
   const quizArea = grid.querySelector('#ctQuizArea');
-  if (m.hasQuiz && !m.quizPassed) {
+  if (m.hasQuiz && !m.quizPassed && !m.videoWatched) {
+    quizArea.innerHTML = `
+      <div class="ct-quiz-cta">
+        <div class="ct-quiz-cta-left">
+          <div class="ct-quiz-cta-icon">${ICONS.lock(16)}</div>
+          <div><h4>Quiz locked</h4><p>Watch the full video to unlock the quiz.</p></div>
+        </div>
+        <button class="ct-btn ct-btn-primary" disabled style="opacity:.5;cursor:not-allowed;">Start quiz ${ICONS.lock(13)}</button>
+      </div>`;
+  } else if (m.hasQuiz && !m.quizPassed) {
     quizArea.innerHTML = `
       <div class="ct-quiz-cta">
         <div class="ct-quiz-cta-left">
@@ -913,7 +924,7 @@ function renderModule(container) {
       <div class="ct-quiz-cta success">
         <div class="ct-quiz-cta-left">
           <div class="ct-quiz-cta-icon">${ICONS.checkCircle(20)}</div>
-          <div><h4>Module complete</h4><p style="color:inherit;opacity:.85;">No quiz required — the next module is unlocked.</p></div>
+          <div><h4>Module complete</h4><p style="color:inherit;opacity:.85;">No quiz required for this module.</p></div>
         </div>
         <button class="ct-btn ct-btn-primary" id="ctBackBtn">Back to modules</button>
       </div>`;
@@ -980,12 +991,18 @@ function setupVideo(grid, mod) {
   };
 
   let scrubbing = false;
+  // Until the video has been watched once in full, trainees can rewind but
+  // not jump ahead of the furthest point they've actually played.
+  let maxWatched = 0;
+  const canSkip = () => !!mod.videoWatched;
+  const clampAhead = (t) => (canSkip() ? t : Math.min(t, maxWatched));
   const syncDuration = () => { if (isFinite(video.duration)) seek.max = video.duration; };
   video.addEventListener('loadedmetadata', syncDuration);
   video.addEventListener('durationchange', syncDuration);
   syncDuration();
   video.addEventListener('timeupdate', () => {
     if (scrubbing || video.seeking) { timeLabel.textContent = `${fmt(Number(seek.value))} / ${fmt(video.duration)}`; return; }
+    if (!video.seeking && video.currentTime - maxWatched < 2) maxWatched = Math.max(maxWatched, video.currentTime);
     seek.value = video.currentTime;
     timeLabel.textContent = `${fmt(video.currentTime)} / ${fmt(video.duration)}`;
   });
@@ -1022,7 +1039,19 @@ function setupVideo(grid, mod) {
   });
   wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') exitFs(); });
 
-  const seekTo = () => { syncDuration(); const t = Number(seek.value); if (isFinite(t)) video.currentTime = t; };
+  const seekTo = () => {
+    syncDuration();
+    let t = Number(seek.value);
+    if (!isFinite(t)) return;
+    t = clampAhead(t);
+    seek.value = t;
+    video.currentTime = t;
+  };
+  // Catch any other way of jumping ahead (keyboard, browser controls).
+  video.addEventListener('seeking', () => {
+    if (!canSkip() && video.currentTime > maxWatched + 1) video.currentTime = maxWatched;
+  });
+  video.addEventListener('ratechange', () => { if (!canSkip() && video.playbackRate > 2) video.playbackRate = 1; });
   seek.addEventListener('pointerdown', () => { scrubbing = true; });
   seek.addEventListener('input', () => { scrubbing = true; seekTo(); });
   seek.addEventListener('change', () => { seekTo(); scrubbing = false; });
@@ -1111,7 +1140,7 @@ async function renderQuiz(body, foot, mod, close) {
         <div class="ct-result ${result.passed ? 'pass' : 'fail'}">
           <div class="ct-result-score">${esc(result.scorePct)}%</div>
           <div class="ct-result-text">${result.passed
-            ? 'Passed — great work. The next module is now unlocked.'
+            ? 'Passed — great work.'
             : `You need ${esc(mod.passScorePct)}% to pass. Review the explanations below and try again.`}</div>
         </div>` : ''}
       ${quiz.questions.map((q, i) => {
