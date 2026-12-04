@@ -743,8 +743,11 @@ function renderTraining(container) {
   const all = data.chapters.flatMap((c) => c.modules);
   const total = all.length;
   const done = all.filter(isComplete).length;
-  const inProg = all.filter((m) => moduleStatus(m) === 'inprogress').length;
-  const locked = all.filter((m) => moduleStatus(m) === 'locked').length;
+  const vidDone = all.filter((m) => m.videoWatched).length;
+  const vidPct = total ? Math.round((vidDone / total) * 100) : 0;
+  const quizMods = all.filter((m) => m.hasQuiz);
+  const quizDone = quizMods.filter((m) => m.quizPassed).length;
+  const quizPct = quizMods.length ? Math.round((quizDone / quizMods.length) * 100) : 0;
   const pct = total ? Math.round((done / total) * 100) : 0;
   const next = all.find((m) => moduleStatus(m) === 'inprogress');
 
@@ -759,13 +762,15 @@ function renderTraining(container) {
       <div class="ct-stat-icon" style="background:var(--success-soft);color:var(--success);">${ICONS.trophy()}</div>
       <div><div class="ct-stat-value">${done}<span style="font-size:15px;color:var(--faint);font-weight:600;"> / ${total}</span></div><div class="ct-stat-label">Modules completed</div></div>
     </div>
-    <div class="ct-card ct-stat">
-      <div class="ct-stat-icon" style="background:var(--primary-soft);color:var(--primary);">${ICONS.target()}</div>
-      <div><div class="ct-stat-value">${inProg}</div><div class="ct-stat-label">Available now</div></div>
+    <div class="ct-card ct-stat ct-stat-progress">
+      <div class="ct-row"><span class="ct-stat-label" style="margin:0;">${ICONS.video(14)} Videos watched</span><span class="ct-stat-value">${vidPct}%</span></div>
+      <div class="ct-bar ${vidPct === 100 ? 'is-done' : ''}"><span style="width:${vidPct}%"></span></div>
+      <div class="ct-stat-label" style="margin-top:6px;">${vidDone} of ${total} videos</div>
     </div>
-    <div class="ct-card ct-stat">
-      <div class="ct-stat-icon" style="background:#EEF1F5;color:var(--muted);">${ICONS.lock(18)}</div>
-      <div><div class="ct-stat-value">${locked}</div><div class="ct-stat-label">Locked</div></div>
+    <div class="ct-card ct-stat ct-stat-progress">
+      <div class="ct-row"><span class="ct-stat-label" style="margin:0;">${ICONS.listCheck(14)} Quizzes passed</span><span class="ct-stat-value">${quizPct}%</span></div>
+      <div class="ct-bar ${quizPct === 100 ? 'is-done' : ''}"><span style="width:${quizPct}%"></span></div>
+      <div class="ct-stat-label" style="margin-top:6px;">${quizDone} of ${quizMods.length} quizzes</div>
     </div>`;
   container.appendChild(stats);
 
@@ -985,10 +990,14 @@ function renderSidebar(container) {
   const total = sideAll.length;
   const done = sideAll.filter(isComplete).length;
   const pct = total ? Math.round((done / total) * 100) : 0;
+  const sVid = sideAll.filter((m) => m.videoWatched).length;
+  const sQuizAll = sideAll.filter((m) => m.hasQuiz);
+  const sQuiz = sQuizAll.filter((m) => m.quizPassed).length;
   container.innerHTML = `
     <div class="ct-side-head">
       <h4>Course content</h4>
       <div class="ct-row"><span>${done} of ${total} completed</span><span>${pct}%</span></div>
+      <div class="ct-row" style="font-size:12px;color:var(--muted);"><span>Videos ${sVid}/${total}</span><span>Quizzes ${sQuiz}/${sQuizAll.length}</span></div>
       <div class="ct-bar ${pct === 100 ? 'is-done' : ''}"><span style="width:${pct}%"></span></div>
     </div>
     <div class="ct-side-body"></div>`;
@@ -1595,6 +1604,7 @@ async function adminLoadActivity() {
   await adminCall(async () => {
     const res = await api('admin/activity');
     state.adminActivity = res.users || [];
+    state.adminActivityTotals = res.totals || null;
     render();
   }, { onErrorToast: false });
 }
@@ -1626,6 +1636,10 @@ function renderAdminActivity(container) {
     </div>`;
 
   const tableWrap = container.querySelector('#ctActTable');
+  const T = state.adminActivityTotals || {};
+  const frac = (n, total) => total
+    ? `${esc(n || 0)}/${esc(total)} <span style="color:var(--muted);font-size:12px;">(${Math.round(((n || 0) / total) * 100)}%)</span>`
+    : esc(n || 0);
   const drawTable = () => {
     const q = state.activitySearch.trim().toLowerCase();
     const rows = users
@@ -1634,13 +1648,14 @@ function renderAdminActivity(container) {
     if (!rows.length) { tableWrap.innerHTML = `<div class="ct-empty-sm">${users.length ? 'No coaches match your search.' : 'No activity recorded yet.'}</div>`; return; }
     tableWrap.innerHTML = `
       <table class="ct-table">
-        <thead><tr><th>Coach</th><th class="num">Videos</th><th class="num">Passed</th><th class="num">Avg score</th><th class="num">Attempts</th><th>Last active</th></tr></thead>
+        <thead><tr><th>Coach</th><th class="num">Videos</th><th class="num">Quizzes</th><th class="num">Modules done</th><th class="num">Avg score</th><th class="num">Attempts</th><th>Last active</th></tr></thead>
         <tbody>
           ${rows.map((u) => `
             <tr>
               <td><div class="ct-person"><div class="ct-avatar">${esc(initials(u.username || u.name))}</div><div style="min-width:0;"><div style="font-weight:600;">${esc(u.username || u.name)}</div><div style="font-size:12.5px;color:var(--muted);">${esc(u.email)}</div></div></div></td>
-              <td class="num">${esc(u.videosWatched)}</td>
-              <td class="num">${esc(u.modulesCompleted)}</td>
+              <td class="num">${frac(u.videosWatched, T.modules)}</td>
+              <td class="num">${frac(u.quizzesPassed, T.quizzes)}</td>
+              <td class="num">${frac(u.modulesCompleted, T.modules)}</td>
               <td class="num"><span class="ct-chip ${u.avgScorePct >= 90 ? 'ct-chip-success' : u.avgScorePct >= 60 ? 'ct-chip-warning' : 'ct-chip-neutral'}">${esc(u.avgScorePct)}%</span></td>
               <td class="num">${esc(u.totalAttempts)}</td>
               <td style="color:var(--muted);white-space:nowrap;">${fmtDate(u.lastActivityAt)}</td>

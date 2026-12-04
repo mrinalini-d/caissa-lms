@@ -441,6 +441,8 @@ async function adminGetActivity(params) {
 
   const { data: modules, error: modErr } = await supabaseAdmin.from('modules').select('id, title, chapter_id, chapters(title)')
   if (modErr) return corsJson({ error: modErr.message }, { status: 500 })
+  const quizModuleIds = await getQuizModuleIds()
+  const totals = { modules: modules.length, quizzes: modules.filter(m => quizModuleIds.has(m.id)).length }
   const moduleInfo = Object.fromEntries(modules.map(m => [m.id, { title: m.title, chapterTitle: m.chapters?.title }]))
 
   let progressQuery = supabaseAdmin.from('user_progress').select('*')
@@ -465,7 +467,7 @@ async function adminGetActivity(params) {
 
   const byUser = {}
   function getUser(email) {
-    if (!byUser[email]) byUser[email] = { email, name: email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), videosWatched: 0, modulesCompleted: 0, totalAttempts: 0, avgScorePct: 0, lastActivityAt: null, modules: [], attempts: [] }
+    if (!byUser[email]) byUser[email] = { email, name: email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), videosWatched: 0, quizzesPassed: 0, modulesCompleted: 0, totalAttempts: 0, avgScorePct: 0, lastActivityAt: null, modules: [], attempts: [] }
     return byUser[email]
   }
 
@@ -473,6 +475,7 @@ async function adminGetActivity(params) {
     const u = getUser(p.user_email)
     if (p.video_watched) u.videosWatched++
     if (p.quiz_passed && p.video_watched) u.modulesCompleted++
+    if (p.quiz_passed && quizModuleIds.has(p.module_id)) u.quizzesPassed++
     const info = moduleInfo[p.module_id] || {}
     const lastAttempt = lastAttemptAt[`${p.user_email}:${p.module_id}`]
     u.modules.push({
@@ -500,7 +503,7 @@ async function adminGetActivity(params) {
   }))
     .sort((a, b) => (b.lastActivityAt || '').localeCompare(a.lastActivityAt || ''))
 
-  return corsJson({ users })
+  return corsJson({ users, totals })
 }
 
 async function adminClearCooldown(body) {

@@ -15,6 +15,9 @@ export async function GET(request) {
     .from('modules')
     .select('id, title, chapter_id, chapters(title)')
   if (modErr) return NextResponse.json({ error: modErr.message }, { status: 500 })
+  const { data: quizRows } = await supabaseAdmin.from('questions').select('module_id')
+  const quizModuleIds = new Set((quizRows || []).map(q => q.module_id))
+  const totals = { modules: modules.length, quizzes: modules.filter(m => quizModuleIds.has(m.id)).length }
   const moduleInfo = Object.fromEntries(modules.map(m => [m.id, { title: m.title, chapterTitle: m.chapters?.title }]))
 
   let progressQuery = supabaseAdmin
@@ -50,6 +53,7 @@ export async function GET(request) {
         email,
         name: email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
         videosWatched: 0,
+        quizzesPassed: 0,
         modulesCompleted: 0,
         totalAttempts: 0,
         avgScorePct: 0,
@@ -64,6 +68,7 @@ export async function GET(request) {
   for (const p of progress) {
     const u = getUser(p.user_email)
     if (p.video_watched) u.videosWatched++
+    if (p.quiz_passed && quizModuleIds.has(p.module_id)) u.quizzesPassed++
     if (p.quiz_passed && p.video_watched) u.modulesCompleted++
     const info = moduleInfo[p.module_id] || {}
     const lastAttempt = lastAttemptAt[`${p.user_email}:${p.module_id}`]
@@ -108,5 +113,5 @@ export async function GET(request) {
       : 0,
   })).sort((a, b) => (b.lastActivityAt || '').localeCompare(a.lastActivityAt || ''))
 
-  return NextResponse.json({ users })
+  return NextResponse.json({ users, totals })
 }

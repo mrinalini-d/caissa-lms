@@ -13,11 +13,15 @@ function fmt(dt) {
 
 const METRICS = [
   {
-    key: 'videosWatched', label: 'Videos', bg: t.goldSoft, color: t.goldDark,
+    key: 'videosWatched', label: 'Videos', totalKey: 'modules', bg: t.goldSoft, color: t.goldDark,
     icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M8 5v14l11-7L8 5Z" /></svg>,
   },
   {
-    key: 'modulesCompleted', label: 'Modules', bg: t.greenSoft, color: t.green,
+    key: 'quizzesPassed', label: 'Quizzes', totalKey: 'quizzes', bg: t.redSoft, color: t.red,
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M9 11l3 3 8-8" /><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9" /></svg>,
+  },
+  {
+    key: 'modulesCompleted', label: 'Modules', totalKey: 'modules', bg: t.greenSoft, color: t.green,
     icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><path d="M20 6 9 17l-5-5" /></svg>,
   },
   {
@@ -32,6 +36,7 @@ const METRICS = [
 
 export default function UsersClient({ user }) {
   const [users, setUsers] = useState(null)
+  const [totals, setTotals] = useState(null)
   const [error, setError] = useState(null)
   const [emailFilter, setEmailFilter] = useState('')
   const [from, setFrom] = useState('')
@@ -56,7 +61,7 @@ export default function UsersClient({ user }) {
     if (to) qs.set('to', to)
     fetch(`/api/admin/activity?${qs.toString()}`)
       .then(r => r.json())
-      .then(j => { if (j.error) setError(j.error); else setUsers(j.users) })
+      .then(j => { if (j.error) setError(j.error); else { setUsers(j.users); setTotals(j.totals || null) } })
   }
 
   useEffect(load, [])
@@ -132,7 +137,7 @@ export default function UsersClient({ user }) {
                 <div key={u.email} style={{ ...card, overflow: 'hidden' }}>
                   <div
                     onClick={() => setExpanded(isOpen ? null : u.email)}
-                    style={{ display: 'grid', gridTemplateColumns: '220px repeat(4, 1fr) 150px 28px', alignItems: 'center', gap: 14, padding: '16px 20px', cursor: 'pointer' }}
+                    style={{ display: 'grid', gridTemplateColumns: '220px repeat(5, 1fr) 150px 28px', alignItems: 'center', gap: 14, padding: '16px 20px', cursor: 'pointer' }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
                       <div style={{
@@ -152,14 +157,16 @@ export default function UsersClient({ user }) {
                       const isScore = m.key === 'avgScorePct'
                       const bg = isScore ? (goodScore ? m.goodBg : m.bg) : m.bg
                       const color = isScore ? (goodScore ? m.goodColor : m.color) : m.color
+                      const total = m.totalKey && totals ? totals[m.totalKey] : null
+                      const pct = total ? Math.round(((u[m.key] || 0) / total) * 100) : null
                       return (
                         <div key={m.key} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <div style={{ width: 30, height: 30, borderRadius: 8, background: bg, color, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
                             <span style={{ width: 14, height: 14, display: 'block' }}>{m.icon}</span>
                           </div>
                           <div>
-                            <div style={{ fontWeight: 800, fontSize: 15, lineHeight: 1, marginBottom: 2, color: isScore ? color : t.text }}>{u[m.key]}{m.suffix || ''}</div>
-                            <div style={{ fontSize: 11, color: t.textMuted, fontWeight: 600, whiteSpace: 'nowrap' }}>{m.label}</div>
+                            <div style={{ fontWeight: 800, fontSize: 15, lineHeight: 1, marginBottom: 2, color: isScore ? color : t.text }}>{u[m.key] || 0}{total ? <span style={{ fontSize: 12, color: t.textMuted, fontWeight: 600 }}> / {total}</span> : (m.suffix || '')}</div>
+                            <div style={{ fontSize: 11, color: t.textMuted, fontWeight: 600, whiteSpace: 'nowrap' }}>{m.label}{pct !== null ? ` · ${pct}%` : ''}</div>
                           </div>
                         </div>
                       )
