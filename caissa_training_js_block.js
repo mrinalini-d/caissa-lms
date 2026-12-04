@@ -660,7 +660,8 @@ function moduleStatus(m) {
   if (!m.unlocked) return 'locked';
   return 'inprogress';
 }
-function modulePct(m) { return m.quizPassed ? 100 : m.videoWatched ? 100 : Math.max(0, Math.min(99, m.watchPct || 0)); }
+// Real video progress — a passed quiz doesn't count as a watched video.
+function modulePct(m) { return m.videoWatched ? 100 : Math.max(0, Math.min(99, m.watchPct || 0)); }
 function blockedTitles(list) { return (list || []).map((b) => `“${esc(b.title)}”`).join(', '); }
 function statusChip(status) {
   if (status === 'completed') return `<span class="ct-chip ct-chip-success">${ICONS.check(12)} Completed</span>`;
@@ -810,6 +811,8 @@ function renderTraining(container) {
                 : `<div class="ct-note">${ICONS.listCheck(13)} Quiz unlocked — take it to complete</div>`;
             } else if (!m.hasQuiz && !m.videoWatched) {
               quizNote = `<div class="ct-note">${ICONS.video(13)} No quiz — watch the full video to complete</div>`;
+            } else if (m.quizPassed && !m.videoWatched) {
+              quizNote = `<div class="ct-note warn">${ICONS.video(13)} Quiz passed, but the video wasn't watched to the end</div>`;
             }
             foot = `
               ${quizNote}
