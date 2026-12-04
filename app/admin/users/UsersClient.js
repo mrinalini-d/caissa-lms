@@ -187,6 +187,7 @@ export default function UsersClient({ user }) {
                             <th style={{ padding: '6px 8px', fontWeight: 600 }}>Chapter</th>
                             <th style={{ padding: '6px 8px', fontWeight: 600 }}>Module</th>
                             <th style={{ padding: '6px 8px', fontWeight: 600 }}>Video Watched</th>
+                            <th style={{ padding: '6px 8px', fontWeight: 600 }}>Watched %</th>
                             <th style={{ padding: '6px 8px', fontWeight: 600 }}>Quiz Passed</th>
                             <th style={{ padding: '6px 8px', fontWeight: 600 }}>Best Score</th>
                             <th style={{ padding: '6px 8px', fontWeight: 600 }}>Attempts</th>
@@ -202,6 +203,7 @@ export default function UsersClient({ user }) {
                                 <td style={{ padding: '8px' }}>{m.chapterTitle}</td>
                                 <td style={{ padding: '8px', fontWeight: 600 }}>{m.moduleTitle}</td>
                                 <td style={{ padding: '8px' }}>{m.videoWatched ? `✓ ${fmt(m.videoWatchedAt)}` : '—'}</td>
+                                <td style={{ padding: '8px', fontFamily: t.fontMono, fontWeight: 700, color: m.watchPct >= 100 ? t.green : m.watchPct > 0 ? t.goldDark : t.textMuted }}>{m.watchPct ?? 0}%</td>
                                 <td style={{ padding: '8px' }}>{m.quizPassed ? <span style={{ color: t.green, fontWeight: 700 }}>✓</span> : '—'}</td>
                                 <td style={{ padding: '8px', fontFamily: t.fontMono }}>{m.bestScorePct ?? '—'}%</td>
                                 <td style={{ padding: '8px', fontFamily: t.fontMono }}>{m.attempts}</td>

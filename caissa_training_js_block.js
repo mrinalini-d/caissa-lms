@@ -626,7 +626,13 @@ async function loadModule() {
   render();
 }
 
+function flushVideo() {
+  if (state.flushVideoProgress) { try { state.flushVideoProgress(); } catch (_) {} }
+  state.flushVideoProgress = null;
+}
+
 function openModule(id) {
+  flushVideo();
   state.activeModuleId = id;
   state.view = 'module';
   state.moduleData = null;
@@ -636,6 +642,7 @@ function openModule(id) {
 }
 
 function goTraining({ refresh = false } = {}) {
+  flushVideo();
   state.view = 'training';
   state.activeModuleId = null;
   state.moduleData = null;
@@ -653,7 +660,8 @@ function moduleStatus(m) {
   if (!m.unlocked) return 'locked';
   return 'inprogress';
 }
-function modulePct(m) { return m.quizPassed ? 100 : m.videoWatched ? 60 : 0; }
+function modulePct(m) { return m.quizPassed ? 100 : m.videoWatched ? 100 : Math.max(0, Math.min(99, m.watchPct || 0)); }
+function blockedTitles(list) { return (list || []).map((b) => `“${esc(b.title)}”`).join(', '); }
 function statusChip(status) {
   if (status === 'completed') return `<span class="ct-chip ct-chip-success">${ICONS.check(12)} Completed</span>`;
   if (status === 'inprogress') return `<span class="ct-chip ct-chip-primary">In progress</span>`;
@@ -795,8 +803,17 @@ function renderTraining(container) {
             foot = `<div class="ct-note warn">${ICONS.clock(13)} Quiz retry available in ${esc(m.cooldown.label)}</div>`;
           } else {
             const cta = status === 'completed' ? 'Review' : p > 0 ? 'Continue' : 'Start';
+            let quizNote = '';
+            if (m.hasQuiz && !m.quizPassed && m.videoWatched) {
+              quizNote = m.quizBlockedBy?.length
+                ? `<div class="ct-note">${ICONS.lock(13)} Quiz unlocks after watching ${blockedTitles(m.quizBlockedBy)}</div>`
+                : `<div class="ct-note">${ICONS.listCheck(13)} Quiz unlocked — take it to complete</div>`;
+            } else if (!m.hasQuiz && !m.videoWatched) {
+              quizNote = `<div class="ct-note">${ICONS.video(13)} No quiz — watch the full video to complete</div>`;
+            }
             foot = `
-              <div class="ct-course-meta"><span>Progress</span><strong>${p}%</strong></div>
+              ${quizNote}
+              <div class="ct-course-meta"><span>Video watched</span><strong>${p}%</strong></div>
               <div class="ct-bar ${p === 100 ? 'is-done' : ''}"><span style="width:${p}%"></span></div>
               <div class="ct-course-cta" style="margin-top:2px;">${cta} ${ICONS.arrowRight(13)}</div>`;
           }
@@ -868,7 +885,7 @@ function renderModule(container) {
         <h3 class="ct-module-title">${esc(m.title || crumbInfo?.module.title || 'Module')}</h3>
         <div class="ct-module-meta">
           ${statusChip(status)}
-          ${m.videoWatched ? `<span class="ct-chip ct-chip-neutral">${ICONS.video(12)} Video watched</span>` : ''}
+          <span class="ct-chip ct-chip-neutral" id="ctWatchChip">${ICONS.video(12)} ${m.videoWatched ? 'Video watched' : `Watched ${modulePct(m)}%`}</span>
           ${m.hasQuiz ? `<span class="ct-chip ct-chip-neutral">${ICONS.listCheck(12)} Pass mark ${esc(m.passScorePct)}%</span>` : ''}
         </div>
       </div>
@@ -900,14 +917,27 @@ function renderModule(container) {
   setupVideo(grid, m);
 
   const quizArea = grid.querySelector('#ctQuizArea');
-  if (m.hasQuiz && !m.quizPassed && !m.videoWatched) {
+  const blockers = m.quizBlockedBy || [];
+  if (m.hasQuiz && !m.quizPassed && (!m.videoWatched || blockers.length)) {
+    const steps = [];
+    if (!m.videoWatched) steps.push(`<li>Watch this video to the end${m.watchPct ? ` (you're at ${esc(modulePct(m))}%)` : ''}.</li>`);
+    blockers.forEach((b) => steps.push(`<li>Watch <button class="ct-link" data-goto="${esc(b.id)}" style="padding:0;font-weight:600;">${esc(b.title)}</button> to the end (no quiz for that one).</li>`));
     quizArea.innerHTML = `
       <div class="ct-quiz-cta">
         <div class="ct-quiz-cta-left">
           <div class="ct-quiz-cta-icon">${ICONS.lock(16)}</div>
-          <div><h4>Quiz locked</h4><p>Watch the full video to unlock the quiz.</p></div>
+          <div><h4>Quiz locked</h4><p>To unlock this quiz:</p><ul style="margin:6px 0 0 18px;font-size:13px;color:var(--muted);">${steps.join('')}</ul></div>
         </div>
         <button class="ct-btn ct-btn-primary" disabled style="opacity:.5;cursor:not-allowed;">Start quiz ${ICONS.lock(13)}</button>
+      </div>`;
+    quizArea.querySelectorAll('[data-goto]').forEach((b) => { b.onclick = () => openModule(b.dataset.goto); });
+  } else if (!m.hasQuiz && !m.videoWatched) {
+    quizArea.innerHTML = `
+      <div class="ct-quiz-cta">
+        <div class="ct-quiz-cta-left">
+          <div class="ct-quiz-cta-icon">${ICONS.video(16)}</div>
+          <div><h4>No quiz for this module</h4><p>Watch the full video to complete it. You'll need it done before the next quiz unlocks.</p></div>
+        </div>
       </div>`;
   } else if (m.hasQuiz && !m.quizPassed) {
     quizArea.innerHTML = `
@@ -993,11 +1023,52 @@ function setupVideo(grid, mod) {
   let scrubbing = false;
   // Until the video has been watched once in full, trainees can rewind but
   // not jump ahead of the furthest point they've actually played.
-  let maxWatched = 0;
+  // Restored from the server so a trainee who stopped at 3:00 can come back,
+  // resume there, and jump anywhere up to 3:00.
+  let maxWatched = Number(mod.maxWatchedSeconds) || 0;
   const canSkip = () => !!mod.videoWatched;
   const clampAhead = (t) => (canSkip() ? t : Math.min(t, maxWatched));
   const syncDuration = () => { if (isFinite(video.duration)) seek.max = video.duration; };
   video.addEventListener('loadedmetadata', syncDuration);
+  // Resume where they stopped (unless that was the very end).
+  let resumed = false;
+  video.addEventListener('loadedmetadata', () => {
+    if (resumed) return;
+    resumed = true;
+    const at = Number(mod.lastPositionSeconds) || 0;
+    if (at > 2 && isFinite(video.duration) && at < video.duration - 3) {
+      video.currentTime = canSkip() ? at : Math.min(at, maxWatched);
+      seek.value = video.currentTime;
+      timeLabel.textContent = `${fmt(video.currentTime)} / ${fmt(video.duration)}`;
+      toast(`Resuming from ${fmt(video.currentTime)}`, 'success');
+    }
+  });
+
+  // ---- Save progress (position, furthest point, %) ----
+  let lastSavedAt = 0;
+  let lastSavedPos = -1;
+  const watchPct = () => {
+    if (mod.videoWatched) return 100;
+    if (!isFinite(video.duration) || video.duration <= 0) return mod.watchPct || 0;
+    return Math.max(mod.watchPct || 0, Math.min(99, Math.floor((maxWatched / video.duration) * 100)));
+  };
+  const watchChip = grid.querySelector('#ctWatchChip');
+  const saveProgress = () => {
+    const pos = video.currentTime || 0;
+    if (Math.abs(pos - lastSavedPos) < 1 && lastSavedPos >= 0) return;
+    lastSavedPos = pos;
+    lastSavedAt = Date.now();
+    mod.lastPositionSeconds = pos;
+    mod.maxWatchedSeconds = maxWatched;
+    mod.watchPct = watchPct();
+    api('video-progress', {
+      method: 'POST',
+      body: { moduleId: mod.id, positionSeconds: pos, maxWatchedSeconds: maxWatched, durationSeconds: isFinite(video.duration) ? video.duration : 0 },
+    }).catch((err) => console.warn('[Caissa Block] video-progress save failed', err));
+  };
+  video.addEventListener('pause', () => { if (!video.ended) saveProgress(); });
+  // Flushed when the trainee leaves this module (see openModule/goTraining).
+  state.flushVideoProgress = () => { if (video.currentTime > 0 && !video.ended) saveProgress(); };
   video.addEventListener('durationchange', syncDuration);
   syncDuration();
   video.addEventListener('timeupdate', () => {
@@ -1005,6 +1076,8 @@ function setupVideo(grid, mod) {
     if (!video.seeking && video.currentTime - maxWatched < 2) maxWatched = Math.max(maxWatched, video.currentTime);
     seek.value = video.currentTime;
     timeLabel.textContent = `${fmt(video.currentTime)} / ${fmt(video.duration)}`;
+    if (watchChip && !mod.videoWatched) watchChip.innerHTML = `${ICONS.video(12)} Watched ${watchPct()}%`;
+    if (!video.paused && Date.now() - lastSavedAt > 10000) saveProgress();
   });
   video.addEventListener('play', () => { playBtn.innerHTML = ICONS.pause(15); wrap.classList.add('playing'); });
   video.addEventListener('pause', () => { playBtn.innerHTML = ICONS.play(15); wrap.classList.remove('playing'); });
@@ -1013,8 +1086,10 @@ function setupVideo(grid, mod) {
     wrap.classList.remove('playing');
     if (mod.videoWatched) return;
     try {
-      const res = await api('video-complete', { method: 'POST', body: { moduleId: mod.id } });
+      const res = await api('video-complete', { method: 'POST', body: { moduleId: mod.id, durationSeconds: isFinite(video.duration) ? video.duration : 0 } });
       mod.videoWatched = true;
+      mod.watchPct = 100;
+      mod.lastPositionSeconds = 0;
       mod.hasQuiz = res.hasQuiz;
       state.quizAnswers = {};
       await loadCurriculum({ silent: true });

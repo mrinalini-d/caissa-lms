@@ -31,11 +31,13 @@ async function getCurriculum(email) {
     .order('order_index')
   if (modErr) return corsJson({ error: modErr.message }, { status: 500 })
 
+  // select('*') so this keeps working whether or not the video-progress
+  // migration has been run yet.
   const { data: progress, error: progErr } = await supabaseAdmin
-    .from('user_progress')
-    .select('module_id, video_watched, quiz_passed, best_score_pct, attempts, completed_at')
-    .eq('user_email', email)
+    .from('user_progress').select('*').eq('user_email', email)
   if (progErr) return corsJson({ error: progErr.message }, { status: 500 })
+
+  const quizModuleIds = await getQuizModuleIds()
 
   const progressByModule = Object.fromEntries((progress || []).map(p => [p.module_id, p]))
   const needsCooldown = (progress || []).filter(p => p.attempts > 0 && !p.quiz_passed)
@@ -65,6 +67,8 @@ async function getCurriculum(email) {
         unlocked: unlockedByModule[m.id], videoWatched: p?.video_watched || false,
         quizPassed: p?.quiz_passed || false, bestScorePct: p?.best_score_pct ?? null,
         attempts: p?.attempts || 0, cooldown: cooldownByModule[m.id] || null,
+        hasQuiz: quizModuleIds.has(m.id), ...videoProgressFields(p),
+        quizBlockedBy: quizModuleIds.has(m.id) ? priorUnwatched(flatModules, quizModuleIds, progressByModule, m.id) : [],
       }
     }),
   }))
@@ -84,17 +88,112 @@ async function getModule(email, moduleId) {
   if (error) return corsJson({ error: error.message }, { status: 404 })
 
   const { data: progress } = await supabaseAdmin
-    .from('user_progress').select('video_watched, quiz_passed, best_score_pct, attempts')
+    .from('user_progress').select('*')
     .eq('user_email', email).eq('module_id', moduleId).maybeSingle()
 
   const cooldown = (progress?.attempts > 0 && !progress?.quiz_passed) ? await getQuizCooldown(email, moduleId) : null
+  const hasQuiz = (mod.questions?.length || 0) > 0
+  const quizBlockedBy = hasQuiz ? (await quizGate(email, moduleId)).priorUnwatched : []
 
   return corsJson({
     id: mod.id, title: mod.title, description: mod.description, videoUrl: mod.video_url,
-    passScorePct: mod.pass_score_pct, hasQuiz: (mod.questions?.length || 0) > 0,
+    passScorePct: mod.pass_score_pct, hasQuiz,
     videoWatched: progress?.video_watched || false, quizPassed: progress?.quiz_passed || false,
     bestScorePct: progress?.best_score_pct ?? null, attempts: progress?.attempts || 0, cooldown,
+    ...videoProgressFields(progress), quizBlockedBy,
   })
+}
+
+// ─────────────────────────── video progress & quiz gate ───────────────────────────
+
+function videoProgressFields(p) {
+  return {
+    watchPct: p?.video_watched ? 100 : (p?.watch_pct || 0),
+    lastPositionSeconds: p?.last_position_seconds || 0,
+    maxWatchedSeconds: p?.max_watched_seconds || 0,
+  }
+}
+
+async function getQuizModuleIds() {
+  const { data } = await supabaseAdmin.from('questions').select('module_id')
+  return new Set((data || []).map(q => q.module_id))
+}
+
+async function getOrderedModules() {
+  const [{ data: chapters }, { data: modules }] = await Promise.all([
+    supabaseAdmin.from('chapters').select('id, order_index'),
+    supabaseAdmin.from('modules').select('id, chapter_id, title, order_index'),
+  ])
+  const chapterOrder = Object.fromEntries((chapters || []).map(c => [c.id, c.order_index]))
+  return (modules || []).sort((a, b) => {
+    const d = (chapterOrder[a.chapter_id] ?? 0) - (chapterOrder[b.chapter_id] ?? 0)
+    return d !== 0 ? d : a.order_index - b.order_index
+  })
+}
+
+// Modules without a quiz that sit between the previous quiz module and this
+// one (in course order) and whose video hasn't been watched in full. Their
+// videos must be finished before this module's quiz unlocks.
+function priorUnwatched(flatModules, quizModuleIds, progressByModule, moduleId) {
+  const idx = flatModules.findIndex(m => m.id === moduleId)
+  const out = []
+  for (let i = idx - 1; i >= 0; i--) {
+    const m = flatModules[i]
+    if (quizModuleIds.has(m.id)) break
+    if (!progressByModule[m.id]?.video_watched) out.unshift({ id: m.id, title: m.title })
+  }
+  return out
+}
+
+async function quizGate(email, moduleId) {
+  const [flatModules, quizModuleIds, { data: progress }] = await Promise.all([
+    getOrderedModules(),
+    getQuizModuleIds(),
+    supabaseAdmin.from('user_progress').select('module_id, video_watched').eq('user_email', email),
+  ])
+  const progressByModule = Object.fromEntries((progress || []).map(p => [p.module_id, p]))
+  return {
+    ownWatched: !!progressByModule[moduleId]?.video_watched,
+    priorUnwatched: priorUnwatched(flatModules, quizModuleIds, progressByModule, moduleId),
+  }
+}
+
+async function quizGateError(email, moduleId) {
+  const gate = await quizGate(email, moduleId)
+  if (!gate.ownWatched) return corsJson({ error: 'Watch the full video before starting the quiz.' }, { status: 403 })
+  if (gate.priorUnwatched.length) {
+    return corsJson({
+      error: `Watch these videos in full first: ${gate.priorUnwatched.map(m => m.title).join(', ')}`,
+      quizBlockedBy: gate.priorUnwatched,
+    }, { status: 403 })
+  }
+  return null
+}
+
+// Saves where the trainee is in a video. Only ever moves the furthest point
+// forward; the resume point follows wherever they stopped.
+async function postVideoProgress(email, body) {
+  const { moduleId } = body
+  const position = Math.max(0, Number(body.positionSeconds) || 0)
+  const reached = Math.max(0, Number(body.maxWatchedSeconds) || 0)
+  const duration = Number(body.durationSeconds) || 0
+  if (!moduleId) return corsJson({ error: 'moduleId required' }, { status: 400 })
+
+  const { data: existing } = await supabaseAdmin
+    .from('user_progress').select('*').eq('user_email', email).eq('module_id', moduleId).maybeSingle()
+  const maxWatched = Math.max(existing?.max_watched_seconds || 0, reached)
+  const pct = existing?.video_watched ? 100
+    : Math.max(existing?.watch_pct || 0, duration > 0 ? Math.min(99, Math.floor((maxWatched / duration) * 100)) : 0)
+
+  const { error } = await supabaseAdmin.from('user_progress').upsert(
+    {
+      user_email: email, module_id: moduleId, last_position_seconds: position,
+      max_watched_seconds: maxWatched, watch_pct: pct, updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_email,module_id' }
+  )
+  if (error) return corsJson({ error: error.message }, { status: 500 })
+  return corsJson({ ok: true, watchPct: pct })
 }
 
 async function postVideoComplete(email, body) {
@@ -104,23 +203,29 @@ async function postVideoComplete(email, body) {
   const { count } = await supabaseAdmin.from('questions').select('id', { count: 'exact', head: true }).eq('module_id', moduleId)
   const hasQuiz = (count || 0) > 0
 
-  const { error } = await supabaseAdmin.from('user_progress').upsert(
-    {
-      user_email: email, module_id: moduleId, video_watched: true, video_watched_at: new Date().toISOString(),
-      ...(hasQuiz ? {} : { quiz_passed: true, completed_at: new Date().toISOString() }),
-      updated_at: new Date().toISOString(),
-    },
+  const row = {
+    user_email: email, module_id: moduleId, video_watched: true, video_watched_at: new Date().toISOString(),
+    ...(hasQuiz ? {} : { quiz_passed: true, completed_at: new Date().toISOString() }),
+    updated_at: new Date().toISOString(),
+  }
+  const duration = Number(body.durationSeconds) || 0
+  let { error } = await supabaseAdmin.from('user_progress').upsert(
+    { ...row, watch_pct: 100, last_position_seconds: 0, ...(duration ? { max_watched_seconds: duration } : {}) },
     { onConflict: 'user_email,module_id' }
   )
+  // Video-progress columns not migrated yet — still record completion.
+  if (error && /column/i.test(error.message)) {
+    ({ error } = await supabaseAdmin.from('user_progress').upsert(row, { onConflict: 'user_email,module_id' }))
+  }
   if (error) return corsJson({ error: error.message }, { status: 500 })
   return corsJson({ ok: true, hasQuiz })
 }
 
 async function getQuiz(email, moduleId) {
-  // The quiz unlocks only after the trainee has watched the full video.
-  const { data: watched } = await supabaseAdmin
-    .from('user_progress').select('video_watched').eq('user_email', email).eq('module_id', moduleId).maybeSingle()
-  if (!watched?.video_watched) return corsJson({ error: 'Watch the full video before starting the quiz.' }, { status: 403 })
+  // The quiz unlocks only after this video (and any no-quiz videos just
+  // before it) have been watched in full.
+  const gateErr = await quizGateError(email, moduleId)
+  if (gateErr) return gateErr
   const cooldown = await getQuizCooldown(email, moduleId)
   if (cooldown) return corsJson({ error: `You need to wait ${cooldown.label} before retrying this quiz.`, cooldown }, { status: 429 })
 
@@ -141,10 +246,8 @@ async function postQuizSubmit(email, body) {
   const { moduleId, answers } = body
   if (!moduleId || !answers) return corsJson({ error: 'moduleId and answers required' }, { status: 400 })
 
-  // The quiz unlocks only after the trainee has watched the full video.
-  const { data: watched } = await supabaseAdmin
-    .from('user_progress').select('video_watched').eq('user_email', email).eq('module_id', moduleId).maybeSingle()
-  if (!watched?.video_watched) return corsJson({ error: 'Watch the full video before starting the quiz.' }, { status: 403 })
+  const gateErr = await quizGateError(email, moduleId)
+  if (gateErr) return gateErr
   const cooldown = await getQuizCooldown(email, moduleId)
   if (cooldown) return corsJson({ error: `You need to wait ${cooldown.label} before retrying this quiz.`, cooldown }, { status: 429 })
 
@@ -340,8 +443,7 @@ async function adminGetActivity(params) {
   if (modErr) return corsJson({ error: modErr.message }, { status: 500 })
   const moduleInfo = Object.fromEntries(modules.map(m => [m.id, { title: m.title, chapterTitle: m.chapters?.title }]))
 
-  let progressQuery = supabaseAdmin.from('user_progress')
-    .select('user_email, module_id, video_watched, video_watched_at, quiz_passed, best_score_pct, attempts, completed_at, cooldown_cleared_at, updated_at')
+  let progressQuery = supabaseAdmin.from('user_progress').select('*')
   if (emailFilter) progressQuery = progressQuery.ilike('user_email', `%${emailFilter}%`)
   if (from) progressQuery = progressQuery.gte('updated_at', from)
   if (to) progressQuery = progressQuery.lte('updated_at', `${to}T23:59:59`)
@@ -375,6 +477,7 @@ async function adminGetActivity(params) {
     const lastAttempt = lastAttemptAt[`${p.user_email}:${p.module_id}`]
     u.modules.push({
       moduleId: p.module_id, moduleTitle: info.title, chapterTitle: info.chapterTitle, videoWatched: p.video_watched,
+      watchPct: p.video_watched ? 100 : (p.watch_pct || 0),
       videoWatchedAt: p.video_watched_at, quizPassed: p.quiz_passed, bestScorePct: p.best_score_pct, attempts: p.attempts,
       completedAt: p.completed_at, retryAllowed: !!(p.cooldown_cleared_at && lastAttempt && p.cooldown_cleared_at >= lastAttempt),
     })
@@ -460,6 +563,7 @@ export async function POST(request, { params }) {
   if (auth.error) return auth.error
   await saveProfile(email, body.username, body.name)
   if (path[0] === 'video-complete') return postVideoComplete(email, body)
+  if (path[0] === 'video-progress') return postVideoProgress(email, body)
   if (path[0] === 'quiz-submit') return postQuizSubmit(email, body)
   return corsJson({ error: 'Not found' }, { status: 404 })
 }

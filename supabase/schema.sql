@@ -55,6 +55,9 @@ create table if not exists user_progress (
   attempts int not null default 0,
   completed_at timestamptz,
   cooldown_cleared_at timestamptz, -- admin override to bypass the retry cooldown
+  last_position_seconds real not null default 0, -- resume point
+  max_watched_seconds real not null default 0,   -- furthest point reached
+  watch_pct int not null default 0,              -- % of the video watched (100 once completed)
   updated_at timestamptz not null default now(),
   unique (user_email, module_id)
 );

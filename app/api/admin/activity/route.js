@@ -19,7 +19,7 @@ export async function GET(request) {
 
   let progressQuery = supabaseAdmin
     .from('user_progress')
-    .select('user_email, module_id, video_watched, video_watched_at, quiz_passed, best_score_pct, attempts, completed_at, cooldown_cleared_at, updated_at')
+    .select('*')
   if (emailFilter) progressQuery = progressQuery.ilike('user_email', `%${emailFilter}%`)
   if (from) progressQuery = progressQuery.gte('updated_at', from)
   if (to) progressQuery = progressQuery.lte('updated_at', `${to}T23:59:59`)
@@ -72,6 +72,7 @@ export async function GET(request) {
       moduleTitle: info.title,
       chapterTitle: info.chapterTitle,
       videoWatched: p.video_watched,
+      watchPct: p.video_watched ? 100 : (p.watch_pct || 0),
       videoWatchedAt: p.video_watched_at,
       quizPassed: p.quiz_passed,
       bestScorePct: p.best_score_pct,
