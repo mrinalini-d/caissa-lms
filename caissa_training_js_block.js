@@ -656,10 +656,13 @@ function goTraining({ refresh = false } = {}) {
 // ============================================================================
 
 function moduleStatus(m) {
-  if (m.quizPassed) return 'completed';
+  if (isComplete(m)) return 'completed';
   if (!m.unlocked) return 'locked';
   return 'inprogress';
 }
+// A module is complete only when its quiz is passed AND its video was
+// watched to the end (no-quiz modules: video watched).
+function isComplete(m) { return !!(m.quizPassed && m.videoWatched); }
 // Real video progress — a passed quiz doesn't count as a watched video.
 function modulePct(m) { return m.videoWatched ? 100 : Math.max(0, Math.min(99, m.watchPct || 0)); }
 function blockedTitles(list) { return (list || []).map((b) => `“${esc(b.title)}”`).join(', '); }
@@ -738,8 +741,8 @@ function renderTraining(container) {
 
   const data = state.curriculum;
   const all = data.chapters.flatMap((c) => c.modules);
-  const total = data.totalModules ?? all.length;
-  const done = data.completedModules ?? all.filter((m) => m.quizPassed).length;
+  const total = all.length;
+  const done = all.filter(isComplete).length;
   const inProg = all.filter((m) => moduleStatus(m) === 'inprogress').length;
   const locked = all.filter((m) => moduleStatus(m) === 'locked').length;
   const pct = total ? Math.round((done / total) * 100) : 0;
@@ -784,7 +787,7 @@ function renderTraining(container) {
   }
 
   data.chapters.forEach((chapter) => {
-    const completedCount = chapter.modules.filter((m) => m.quizPassed).length;
+    const completedCount = chapter.modules.filter(isComplete).length;
     const section = document.createElement('section');
     section.className = 'ct-chapter';
     section.innerHTML = `
@@ -879,7 +882,7 @@ function renderModule(container) {
   }
 
   const m = state.moduleData;
-  const status = m.quizPassed ? 'completed' : 'inprogress';
+  const status = isComplete(m) ? 'completed' : 'inprogress';
   const grid = document.createElement('div');
   grid.className = 'ct-module-grid';
   grid.innerHTML = `
@@ -967,7 +970,7 @@ function renderModule(container) {
       <div class="ct-quiz-cta success">
         <div class="ct-quiz-cta-left">
           <div class="ct-quiz-cta-icon">${ICONS.trophy(18)}</div>
-          <div><h4>Quiz passed</h4><p style="color:inherit;opacity:.85;">You've completed this module.</p></div>
+          <div><h4>Quiz passed</h4><p style="color:inherit;opacity:.85;">${m.videoWatched ? "You've completed this module." : 'Watch the full video to complete this module.'}</p></div>
         </div>
       </div>`;
   } else {
@@ -978,8 +981,9 @@ function renderModule(container) {
 function renderSidebar(container) {
   const data = state.curriculum;
   if (!data) { container.innerHTML = loadingHTML(); return; }
-  const total = data.totalModules || 0;
-  const done = data.completedModules || 0;
+  const sideAll = data.chapters.flatMap((c) => c.modules);
+  const total = sideAll.length;
+  const done = sideAll.filter(isComplete).length;
   const pct = total ? Math.round((done / total) * 100) : 0;
   container.innerHTML = `
     <div class="ct-side-head">

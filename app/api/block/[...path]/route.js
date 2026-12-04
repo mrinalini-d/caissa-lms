@@ -74,7 +74,7 @@ async function getCurriculum(email) {
   }))
 
   const totalModules = flatModules.length
-  const completedModules = flatModules.filter(m => progressByModule[m.id]?.quiz_passed).length
+  const completedModules = flatModules.filter(m => progressByModule[m.id]?.quiz_passed && progressByModule[m.id]?.video_watched).length
 
   return corsJson({
     chapters: chaptersWithModules, totalModules, completedModules,
@@ -472,7 +472,7 @@ async function adminGetActivity(params) {
   for (const p of progress) {
     const u = getUser(p.user_email)
     if (p.video_watched) u.videosWatched++
-    if (p.quiz_passed) u.modulesCompleted++
+    if (p.quiz_passed && p.video_watched) u.modulesCompleted++
     const info = moduleInfo[p.module_id] || {}
     const lastAttempt = lastAttemptAt[`${p.user_email}:${p.module_id}`]
     u.modules.push({
